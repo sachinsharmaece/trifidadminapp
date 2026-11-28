@@ -102,6 +102,10 @@ This branch copies the reference admin's screens (`D:\trifid\trifid_reference\Ad
 Read `docs/REFERENCE_COPY.md` first. On this branch the reference wins over the older notes above when they disagree
 (for example the SKU price matrix in "Not yet built" is built here).
 
+From P2 the app is the reference's own UI code, ported file for file into `src/ref` (only import paths differ) and
+mounted by `src/main.tsx`; see `docs/REFERENCE_COPY.md`. Don't edit a ported file to "improve" it; re-copy it when the
+reference changes. ESLint and Prettier skip `src/ref`. The older screens elsewhere in `src/` are no longer mounted.
+
 - Copied screens: `src/pages/ref/<desk>/` at the reference's paths, shared pieces in `src/components/ref/`, the sidebar
   in `app/navigation.ts`; the portals in `src/pages/portal/` and `src/components/ref/portal/` (outside `RequireAuth`).
 - These pages call the API through `refGet` / `refSend` (`lib/refApi.ts`) and load with `useOnMount`, as the reference

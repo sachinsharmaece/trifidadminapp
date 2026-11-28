@@ -1,0 +1,11 @@
+/*
+ * Stands in for next/font/google in the reference's app/layout.tsx: the same Geist and Geist Mono fonts, served
+ * from the app itself, under the same CSS variable names the reference's globals.css uses.
+ */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+:root {
+  --font-geist-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-geist-mono: 'Geist Mono Variable', ui-monospace, monospace;
+}

@@ -6,7 +6,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // src/ref: the reference app's own code, copied as it is (see docs/REFERENCE_COPY.md).
+  globalIgnores(['dist', 'src/ref']),
 
   // Plain JavaScript files in the repo (this config, .husky/install.mjs): basic checks only.
   {

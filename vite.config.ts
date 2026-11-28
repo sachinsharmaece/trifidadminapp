@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
 
     server: {
       proxy: {
-        // Same-origin in dev: the browser calls /api/v1/... and Vite forwards it, so cookies just work.
+        // Same-origin in dev: the browser calls /api/... and Vite forwards it to the server, so cookies just work.
         '/api': {
           target: apiProxyTarget,
           changeOrigin: true,

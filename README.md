@@ -13,6 +13,7 @@ source of truth. How the port works: `docs/REFERENCE_COPY.md`.
 npm install          # once, and after each pull that changes package.json
 npm run dev          # http://localhost:5173 (start trifidserverapp first: npm run dev there)
 npm run typecheck    # TypeScript only
+npm test             # the reference's two screen-only tests (src/ref/tests)
 npm run build        # type-check, then build to dist/
 npm run preview      # serve the built dist/ locally
 npm run lint         # ESLint            (npm run lint:fix  fixes what it can)

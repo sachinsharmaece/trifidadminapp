@@ -1,6 +1,7 @@
 // Ported from the reference (lib/funnel/popupSpec.ts): the code is the reference's; only import paths differ.
 import type { Role } from "@/ref/client";
 import { ACTION_DESKS, type ActionId } from "@/ref/lib/funnel/actionDesks";
+import { houseShortReason } from "@/ref/lib/listing/houseStock";
 
 export interface Sla {
   overdue: boolean;
@@ -42,6 +43,7 @@ export interface PopupTrade {
   sellerBillFileId?: string | null;
   margBillNumber?: string | null;
   margBillFileId?: string | null;
+  margBillOnFile?: boolean;
   paymentBank?: string | null;
   paymentUtr?: string | null;
   paymentAmountDisplay?: string | null;
@@ -53,6 +55,9 @@ export interface PopupTrade {
   payoutBatchHumanNumber?: string | null;
   // FAST-ORDER (LOCK-42) Part D.
   isHouse?: boolean;
+  /** Set only for a listed TriFid Stock trade: boxes that can still be ordered. */
+  houseBoxesLeft?: number | null;
+  boxesWanted?: number | null;
   orderOnCallEligible?: boolean;
   listingAutoBoxesLeft?: number | null;
   creditEligible?: { ok: boolean; reason?: string } | null;
@@ -202,6 +207,11 @@ function documents(side: "buyer" | "seller", trade: PopupTrade): PopupSpecResult
   return docs;
 }
 
+/** HOUSE-FIX H2 — an otherwise-enabled action is disabled with the house refusal as its reason. */
+function refuseIfShort(spec: PopupAction, reason: string | null): PopupAction {
+  return spec.enabled && reason ? { ...spec, enabled: false, reason } : spec;
+}
+
 function action(actionId: ActionId, label: string, role: Role, gateReady: boolean, waitingReason?: string): PopupAction {
   const roles = ACTION_DESKS[actionId];
   const desk = DESK_BY_ROLE[roles.find((r) => r !== "ADMIN" && r !== "CONTROLLER" && r !== "FOUNDER") ?? "SALES"] ?? "";
@@ -271,13 +281,14 @@ export function describePopup({ side, role, trade }: { side: "buyer" | "seller";
 
   switch (stage) {
     case "B1_VIEWING":
-      actions.push(action("raise_inquiry", "raise inquiry", role, true));
+      // Boxes are typed into the popup at b1, so only "nothing left" is decided here.
+      actions.push(refuseIfShort(action("raise_inquiry", "raise inquiry", role, true), houseShortReason(trade.houseBoxesLeft, undefined)));
       if (trade.orderOnCallEligible) {
         actions.push(action("order_on_call", "order on call — buyer said yes now", role, true));
       }
       break;
     case "B2_INQUIRY":
-      actions.push(action("send_to_seller", "send to seller", role, true));
+      actions.push(refuseIfShort(action("send_to_seller", "send to seller", role, true), houseShortReason(trade.houseBoxesLeft, trade.boxesWanted ?? undefined)));
       if (trade.orderOnCallEligible) {
         actions.push(action("order_on_call", "order on call — buyer said yes now", role, true));
       }
@@ -319,12 +330,12 @@ export function describePopup({ side, role, trade }: { side: "buyer" | "seller";
       notes.push("Waits for Logistics dock check (Gate B).");
       break;
     case "B8_BILLED": {
-      if (!trade.margBillFileId) {
+      if (!trade.margBillFileId && !trade.margBillOnFile) {
         // Sales NEVER gets the Marg-bill form, even though it's a buyer-stage popup.
         actions.push(action("marg_bill", "save Marg bill", role, true));
         actions.push(action("dispatch_to_buyer", "dispatch to buyer", role, false, "Logistics waits for the Accounts bill"));
       } else {
-        notes.push(`Marg bill ${trade.margBillNumber ?? ""} on file.`);
+        notes.push(trade.margBillNumber ? `Marg bill ${trade.margBillNumber} on file.` : "Marg bill on file.");
         actions.push(action("dispatch_to_buyer", "dispatch to buyer", role, true));
       }
       break;

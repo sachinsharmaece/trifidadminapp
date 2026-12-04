@@ -56,7 +56,11 @@ export default function LogisticsTradeQueuePage() {
     form.append("file", file);
     form.append("field", field);
     const res = await fetch(`/api/trades/${trade.id}/documents`, { method: "POST", body: form });
-    if (!res.ok) return;
+    if (!res.ok) {
+      const { message } = await readApiError(res);
+      setErrors((e) => ({ ...e, [trade.id]: message }));
+      return;
+    }
     const data = await res.json();
     setDraft(trade.id, { [field]: data.fileId });
   }

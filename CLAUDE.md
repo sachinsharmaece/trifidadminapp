@@ -5,7 +5,7 @@ Setup, commands and layout: `README.md`. How the port works: `docs/REFERENCE_COP
 
 ## Commands
 
-`npm run dev` (http://localhost:5173, proxies `/api` to the server on 4000) · `npm run typecheck` ·
+`npm run dev` (http://localhost:5173, proxies `/api` to the server on 4000) · `npm run typecheck` · `npm test` ·
 `npm run lint` · `npm run format:check` · `npm run build`
 
 ## The reference is the source of truth

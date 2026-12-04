@@ -6,6 +6,9 @@ import { apiFetch } from "@/ref/lib/client/fetchWithIdempotency";
 import { readApiError } from "@/ref/lib/client/apiError";
 import { FileField } from "@/ref/components/forms/FileField";
 import { QuantityStepper } from "@/ref/components/forms/QuantityStepper";
+import { Card, Pill } from "@/ref/components/logistics/Card";
+import { BilledBillCard, TripBillCard } from "@/ref/components/logistics/BillCards";
+import { BillSheet } from "@/ref/components/logistics/BillSheet";
 
 /**
  * DOCK-FLOW (LOCK-40 v3) A6/B4/C — the Logistics desk. One mobile-first page with bottom
@@ -124,6 +127,11 @@ function fmtDate(iso: string | null): string {
   return new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
 }
 
+// "Book with" and "Add a transporter" are hidden by the founder (2 Dec 2026) until a build adds
+// transporters with their covering tehsils and a contact number per station. While hidden, every bill
+// added to a trip is booked as "Bus (parcel)", the value the dropdown already started on.
+const SHOW_TRANSPORTER_UI: boolean = false;
+
 const TABS: { id: Tab; label: string }[] = [
   { id: "coming", label: "Coming" },
   { id: "arrived", label: "Arrived" },
@@ -143,6 +151,7 @@ export default function DockPage() {
   const [vehicles, setVehicles] = useState<VehicleRow[]>([]);
   const [transporters, setTransporters] = useState<Transporter[]>([]);
   const [inspectPoId, setInspectPoId] = useState<string | null>(null);
+  const [openBillId, setOpenBillId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -236,10 +245,11 @@ export default function DockPage() {
             reloadTrips={loadTrips}
             reloadTransporters={loadTransporters}
             vehicles={vehicles}
+            onOpenBill={setOpenBillId}
           />
         )}
         {tab === "trips" && (
-          <TripsTab trips={trips} busy={busy} withBusy={withBusy} reload={loadTrips} />
+          <TripsTab trips={trips} busy={busy} withBusy={withBusy} reload={loadTrips} onOpenBill={setOpenBillId} />
         )}
         {tab === "vehicles" && <VehiclesTab vehicles={vehicles} busy={busy} withBusy={withBusy} reload={loadVehicles} />}
       </main>
@@ -266,23 +276,10 @@ export default function DockPage() {
           })}
         </div>
       </nav>
+
+      {openBillId && <BillSheet key={openBillId} margBillId={openBillId} onClose={() => setOpenBillId(null)} />}
     </div>
   );
-}
-
-function Card({ children, highlight }: { children: React.ReactNode; highlight?: boolean }) {
-  return <div className={`mb-3 flex flex-col gap-2 rounded-xl border bg-white p-3 ${highlight ? "border-blue-400 border-2" : "border-zinc-200"}`}>{children}</div>;
-}
-
-function Pill({ children, tone = "mu" }: { children: React.ReactNode; tone?: "mu" | "ok" | "warn" | "bad" | "info" }) {
-  const tones: Record<string, string> = {
-    mu: "bg-zinc-100 text-zinc-600",
-    ok: "bg-emerald-50 text-emerald-700",
-    warn: "bg-amber-50 text-amber-800",
-    bad: "bg-red-50 text-red-700",
-    info: "bg-blue-50 text-blue-700",
-  };
-  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${tones[tone]}`}>{children}</span>;
 }
 
 /* ------------------------------- Coming ------------------------------- */
@@ -765,6 +762,7 @@ function BilledTab({
   reloadTrips,
   reloadTransporters,
   vehicles,
+  onOpenBill,
 }: {
   bills: BilledBill[];
   trips: TripRow[];
@@ -775,6 +773,7 @@ function BilledTab({
   reloadTrips: () => Promise<void>;
   reloadTransporters: () => Promise<void>;
   vehicles: VehicleRow[];
+  onOpenBill: (margBillId: string) => void;
 }) {
   const planned = trips.filter((t) => t.status === "PLANNED");
   const [loadTripId, setLoadTripId] = useState<string | null>(planned[0]?.id ?? null);
@@ -891,33 +890,26 @@ function BilledTab({
 
       {bills.length === 0 && <p className="text-sm text-zinc-400">Nothing waiting. Every billed order is on a trip.</p>}
       {bills.map((bill) => (
-        <Card key={bill.margBillId}>
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="text-base font-bold">{bill.destination}</div>
-              <div className="font-mono text-xs text-zinc-400">
-                {bill.poHumanNumber} · {bill.soHumanNumber} · {bill.items.length} item{bill.items.length > 1 ? "s" : ""}
-              </div>
-            </div>
-            <div className="text-base font-bold">{bill.boxes} boxes</div>
-          </div>
+        <BilledBillCard key={bill.margBillId} bill={bill} onOpen={() => onOpenBill(bill.margBillId)}>
           {loadingTrip && (
             <>
-              <label className="flex flex-col gap-1 text-xs text-zinc-600">
-                Book with
-                <select
-                  value={bookWith[bill.margBillId] ?? "BUS"}
-                  onChange={(e) => setBookWith((p) => ({ ...p, [bill.margBillId]: e.target.value }))}
-                  className="min-h-11 rounded border border-zinc-300 px-2 text-sm"
-                >
-                  <option value="BUS">Bus (parcel)</option>
-                  {transporters.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {SHOW_TRANSPORTER_UI && (
+                <label className="flex flex-col gap-1 text-xs text-zinc-600">
+                  Book with
+                  <select
+                    value={bookWith[bill.margBillId] ?? "BUS"}
+                    onChange={(e) => setBookWith((p) => ({ ...p, [bill.margBillId]: e.target.value }))}
+                    className="min-h-11 rounded border border-zinc-300 px-2 text-sm"
+                  >
+                    <option value="BUS">Bus (parcel)</option>
+                    {transporters.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button
                 type="button"
                 disabled={busy}
@@ -928,18 +920,20 @@ function BilledTab({
               </button>
             </>
           )}
-        </Card>
+        </BilledBillCard>
       ))}
 
-      <Card>
-        <div className="text-xs font-semibold">Add a transporter</div>
-        <div className="flex gap-2">
-          <input value={newTransporterName} onChange={(e) => setNewTransporterName(e.target.value)} placeholder="Transporter name" className="min-h-11 flex-1 rounded border border-zinc-300 px-2 text-sm" />
-          <button type="button" onClick={() => withBusy(addTransporter)} className="min-h-11 rounded border border-zinc-300 px-3 text-sm">
-            Add
-          </button>
-        </div>
-      </Card>
+      {SHOW_TRANSPORTER_UI && (
+        <Card>
+          <div className="text-xs font-semibold">Add a transporter</div>
+          <div className="flex gap-2">
+            <input value={newTransporterName} onChange={(e) => setNewTransporterName(e.target.value)} placeholder="Transporter name" className="min-h-11 flex-1 rounded border border-zinc-300 px-2 text-sm" />
+            <button type="button" onClick={() => withBusy(addTransporter)} className="min-h-11 rounded border border-zinc-300 px-3 text-sm">
+              Add
+            </button>
+          </div>
+        </Card>
+      )}
 
       <p className="text-[11px] text-zinc-400">No firm names and no money on this desk.</p>
     </div>
@@ -948,7 +942,19 @@ function BilledTab({
 
 /* ------------------------------- Trips ------------------------------- */
 
-function TripsTab({ trips, busy, withBusy, reload }: { trips: TripRow[]; busy: boolean; withBusy: (fn: () => Promise<void>) => Promise<void>; reload: () => Promise<void> }) {
+function TripsTab({
+  trips,
+  busy,
+  withBusy,
+  reload,
+  onOpenBill,
+}: {
+  trips: TripRow[];
+  busy: boolean;
+  withBusy: (fn: () => Promise<void>) => Promise<void>;
+  reload: () => Promise<void>;
+  onOpenBill: (margBillId: string) => void;
+}) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [podDrafts, setPodDrafts] = useState<Record<string, { ref: string; date: string; photoFileId: string | null }>>({});
   const trip = trips.find((t) => t.id === openId) ?? trips[0] ?? null;
@@ -1025,19 +1031,7 @@ function TripsTab({ trips, busy, withBusy, reload }: { trips: TripRow[]; busy: b
       {trip.bills.map((b) => {
         const draft = podDrafts[b.tripBillId] ?? { ref: "", date: "", photoFileId: null };
         return (
-          <Card key={b.tripBillId}>
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="text-base font-bold">{b.destination}</div>
-                <div className="font-mono text-xs text-zinc-400">
-                  {b.poHumanNumber} · {b.soHumanNumber}
-                </div>
-              </div>
-              <div className="text-base font-bold">{b.boxes} boxes</div>
-            </div>
-            <Pill tone={b.podDone ? "ok" : trip.status === "PLANNED" ? "mu" : "warn"}>{b.podDone ? "LR in · b9" : trip.status === "PLANNED" ? "Loading" : "LR pending"}</Pill>
-            <div className="text-xs text-zinc-500">Booked with <b>{b.bookWith}</b></div>
-
+          <TripBillCard key={b.tripBillId} bill={b} tripStatus={trip.status} onOpen={() => onOpenBill(b.margBillId)}>
             {!b.podDone && trip.status === "OUT" && (
               <>
                 <label className="flex flex-col gap-1 text-xs text-zinc-600">
@@ -1069,7 +1063,7 @@ function TripsTab({ trips, busy, withBusy, reload }: { trips: TripRow[]; busy: b
               </>
             )}
             {b.podDone && b.podRef && <div className="text-xs font-mono text-zinc-500">{b.podRef}</div>}
-          </Card>
+          </TripBillCard>
         );
       })}
     </div>

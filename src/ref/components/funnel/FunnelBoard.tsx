@@ -10,6 +10,9 @@ import { QuantityStepper } from "@/ref/components/forms/QuantityStepper";
 import { CurrencyInput } from "@/ref/components/forms/CurrencyInput";
 import { useRole } from "@/ref/lib/funnel/RoleContext";
 import { describePopup, hasTimeRow, type PopupTrade, type PopupSpecResult } from "@/ref/lib/funnel/popupSpec";
+import { houseShortReason } from "@/ref/lib/listing/houseStock";
+import { formatPaiseAsINR } from "@/ref/lib/money";
+import { orderNowReason, orderValuePaise, type BoardCredit } from "@/ref/lib/funnel/orderNowEligibility";
 
 export interface BoardRow {
   listingId: string;
@@ -25,6 +28,10 @@ export interface BoardRow {
   expiryBandLabel: string;
   moqBoxes: number;
   boxesAvailable: number;
+  houseBoxesLeft: number | null;
+  autoConfirm: boolean;
+  autoBoxesLeft: number;
+  boxValuePaise: number | null;
   indicative: boolean;
   viewing: boolean;
   inInquiry: boolean;
@@ -75,6 +82,7 @@ export interface Trade {
   sellerBillFileId?: string | null;
   margBillNumber?: string | null;
   margBillFileId?: string | null;
+  margBillOnFile?: boolean;
   leakageReasonCode: string | null;
   complaintReasonCode: string | null;
   complaintResolveBy: string | null;
@@ -97,6 +105,7 @@ export interface Trade {
   payoutBatchHumanNumber?: string | null;
   // FAST-ORDER (LOCK-42) Part D.
   isHouse?: boolean;
+  houseBoxesLeft?: number | null;
   orderOnCallEligible?: boolean;
   listingAutoBoxesLeft?: number | null;
   creditEligible?: { ok: boolean; reason?: string } | null;
@@ -157,6 +166,7 @@ export function FunnelBoard({ side, partyId: initialPartyId }: { side: "buyer" |
   // b0 "On the board" (FUNNEL-B0) — buyer side only, not a Trade stage, so its state is
   // kept separate from the stage-keyed funnels above.
   const [boardRows, setBoardRows] = useState<BoardRow[]>([]);
+  const [boardCredit, setBoardCredit] = useState<BoardCredit | null>(null);
   const [boardExpanded, setBoardExpanded] = useState(false);
   const [boardSearch, setBoardSearch] = useState("");
   const [boardOpenListingId, setBoardOpenListingId] = useState<string | null>(null);
@@ -174,6 +184,7 @@ export function FunnelBoard({ side, partyId: initialPartyId }: { side: "buyer" |
     const res = await fetch(`/api/buyers/${partyId}/board`);
     const data = await res.json();
     setBoardRows(data.rows ?? []);
+    setBoardCredit(data.credit ?? null);
   }
 
   useEffect(() => {
@@ -182,7 +193,9 @@ export function FunnelBoard({ side, partyId: initialPartyId }: { side: "buyer" |
     fetch(`/api/buyers/${partyId}/board`)
       .then((r) => r.json())
       .then((data) => {
-        if (!cancelled) setBoardRows(data.rows ?? []);
+        if (cancelled) return;
+        setBoardRows(data.rows ?? []);
+        setBoardCredit(data.credit ?? null);
       });
     return () => {
       cancelled = true;
@@ -352,6 +365,27 @@ export function FunnelBoard({ side, partyId: initialPartyId }: { side: "buyer" |
     await Promise.all([loadBoard(), load()]);
   }
 
+  // ORDER-NOW — the buyer's yes on the call, on credit: the existing order_on_call action on
+  // the card's trade. The server is the only guard; its refusal is shown like any other.
+  async function orderNow(row: BoardRow) {
+    const tradeInfo = boardTradeByListing[row.listingId];
+    const boxes = boardAskQty[row.listingId];
+    if (!tradeInfo || !boxes) return;
+    setBoardError(null);
+    const res = await apiFetch(`/api/trades/${tradeInfo.id}/push`, {
+      method: "POST",
+      body: JSON.stringify({ actionId: "order_on_call", payload: { boxes, payMode: "CREDIT" }, expectedVersion: tradeInfo.version }),
+    });
+    if (!res.ok) {
+      const { message } = await readApiError(res);
+      setBoardError(message);
+      return;
+    }
+    setBoardOpenListingId(null);
+    setStatusMessage(`Ordered on credit: ${boxes} boxes of ${row.productName}`);
+    await Promise.all([loadBoard(), load()]);
+  }
+
   // §4 "Not on the board? Ask for it" — creates a NOT_LISTED trade and immediately runs
   // raise_inquiry in one step. createTrade's own dedupe (keyed on buyer+product when
   // there is no listingId) makes a retry of this whole submit safe.
@@ -433,6 +467,8 @@ export function FunnelBoard({ side, partyId: initialPartyId }: { side: "buyer" |
             askQty={boardAskQty}
             onAskQtyChange={(listingId, v) => setBoardAskQty((q) => ({ ...q, [listingId]: v }))}
             onWantsIt={wantsIt}
+            onOrderNow={orderNow}
+            credit={boardCredit}
             error={boardError}
             notOnBoardOpen={notOnBoardOpen}
             onToggleNotOnBoard={() => setNotOnBoardOpen((o) => !o)}
@@ -529,6 +565,8 @@ function BoardCard({
   askQty,
   onAskQtyChange,
   onWantsIt,
+  onOrderNow,
+  credit,
   error,
   notOnBoardOpen,
   onToggleNotOnBoard,
@@ -551,6 +589,8 @@ function BoardCard({
   askQty: Record<string, number | undefined>;
   onAskQtyChange: (listingId: string, v: number | undefined) => void;
   onWantsIt: (row: BoardRow) => void;
+  onOrderNow: (row: BoardRow) => void;
+  credit: BoardCredit | null;
   error: string | null;
   notOnBoardOpen: boolean;
   onToggleNotOnBoard: () => void;
@@ -622,7 +662,7 @@ function BoardCard({
                     </p>
                     <p className="text-xs text-zinc-500">Expiry: {row.expiryBandLabel}</p>
                     <p className="text-xs text-zinc-500">
-                      MOQ: {row.moqBoxes} boxes · Boxes available: {row.boxesAvailable}
+                      MOQ: {row.moqBoxes} boxes · Boxes available: {row.houseBoxesLeft ?? row.boxesAvailable}
                     </p>
                     <label className="text-xs text-zinc-600">
                       Ask quantity (boxes)
@@ -631,17 +671,51 @@ function BoardCard({
                     {askQty[row.listingId] !== undefined && askQty[row.listingId]! < row.moqBoxes && (
                       <p className="text-xs text-red-600">Below MOQ — minimum {row.moqBoxes} boxes</p>
                     )}
-                    {askQty[row.listingId] !== undefined && askQty[row.listingId]! > row.boxesAvailable && (
+                    {houseShortReason(row.houseBoxesLeft, askQty[row.listingId]) && (
+                      <p className="text-xs text-red-600">{houseShortReason(row.houseBoxesLeft, askQty[row.listingId])}</p>
+                    )}
+                    {row.houseBoxesLeft === null && askQty[row.listingId] !== undefined && askQty[row.listingId]! > row.boxesAvailable && (
                       <p className="text-xs text-amber-600">Above listed stock, seller may supply less</p>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onWantsIt(row)}
-                      disabled={row.rateUnavailable || !Number.isInteger(askQty[row.listingId]) || (askQty[row.listingId] ?? 0) < row.moqBoxes}
-                      className="self-start rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-                    >
-                      He wants it
-                    </button>
+                    {(() => {
+                      const orderNowBlocked = orderNowReason({ ...row, askQty: askQty[row.listingId], credit });
+                      const orderNowValue = row.rateUnavailable ? null : orderValuePaise(askQty[row.listingId], row.boxValuePaise);
+                      return (
+                        <div className="flex items-start gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onWantsIt(row)}
+                              disabled={
+                                row.rateUnavailable ||
+                                !Number.isInteger(askQty[row.listingId]) ||
+                                (askQty[row.listingId] ?? 0) < row.moqBoxes ||
+                                houseShortReason(row.houseBoxesLeft, askQty[row.listingId]) !== null
+                              }
+                              className="shrink-0 rounded bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                            >
+                              He wants it
+                            </button>
+                          <div className="flex min-w-0 flex-col items-start gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onOrderNow(row)}
+                                disabled={orderNowBlocked !== null}
+                                className="rounded border border-emerald-700 bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                              >
+                                Order now
+                              </button>
+                              {orderNowValue !== null && (
+                                <span className="text-xs text-zinc-700">
+                                  <strong>{formatPaiseAsINR(orderNowValue)}</strong> on credit
+                                </span>
+                              )}
+                            </div>
+                            {orderNowBlocked && <p className="text-xs text-zinc-500">{orderNowBlocked}</p>}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
@@ -723,6 +797,7 @@ function toPopupTrade(trade: Trade): PopupTrade {
     sellerBillFileId: trade.sellerBillFileId,
     margBillNumber: trade.margBillNumber,
     margBillFileId: trade.margBillFileId,
+    margBillOnFile: trade.margBillOnFile,
     paymentBank: trade.paymentBank,
     paymentUtr: trade.paymentUtr,
     paymentAmountDisplay: trade.paymentAmountDisplay,
@@ -733,6 +808,8 @@ function toPopupTrade(trade: Trade): PopupTrade {
     payoutBatchStatus: trade.payoutBatchStatus,
     payoutBatchHumanNumber: trade.payoutBatchHumanNumber,
     isHouse: trade.isHouse,
+    houseBoxesLeft: trade.houseBoxesLeft,
+    boxesWanted: trade.boxesWanted,
     orderOnCallEligible: trade.orderOnCallEligible,
     listingAutoBoxesLeft: trade.listingAutoBoxesLeft,
     creditEligible: trade.creditEligible,
@@ -989,6 +1066,7 @@ export function ActionForm({
       const a = actionFor("raise_inquiry")!;
       const orderOnCallA = actionFor("order_on_call");
       if (!a.enabled) return (<>{header}<DisabledAction spec={a} /></>);
+      const short = houseShortReason(trade.houseBoxesLeft, draft.boxesWanted as number | undefined);
       return (
         <>
           {header}
@@ -998,11 +1076,12 @@ export function ActionForm({
           </label>
           <button
             onClick={() => onPush("raise_inquiry", { boxesWanted: draft.boxesWanted })}
-            disabled={!Number.isInteger(draft.boxesWanted) || (draft.boxesWanted as number) < 1}
+            disabled={!Number.isInteger(draft.boxesWanted) || (draft.boxesWanted as number) < 1 || short !== null}
             className={PRIMARY_BTN}
           >
             Raise inquiry
           </button>
+          {short && <p className="text-xs text-red-600">{short}</p>}
           {orderOnCallA && <OrderOnCallBlock trade={trade} action={orderOnCallA} draft={draft} setDraft={setDraft} onPush={onPush} />}
         </>
       );
@@ -1011,13 +1090,17 @@ export function ActionForm({
     case "B2_INQUIRY": {
       const a = actionFor("send_to_seller")!;
       const orderOnCallA = actionFor("order_on_call");
-      if (!a.enabled) return (<>{header}<DisabledAction spec={a} /></>);
+      if (!a.enabled && !orderOnCallA?.enabled) return (<>{header}<DisabledAction spec={a} /></>);
       return (
         <>
           {header}
-          <button onClick={() => onPush("send_to_seller", {})} className={PRIMARY_BTN}>
-            Send to seller
-          </button>
+          {a.enabled ? (
+            <button onClick={() => onPush("send_to_seller", {})} className={PRIMARY_BTN}>
+              Send to seller
+            </button>
+          ) : (
+            <DisabledAction spec={a} />
+          )}
           {orderOnCallA && <OrderOnCallBlock trade={trade} action={orderOnCallA} draft={draft} setDraft={setDraft} onPush={onPush} />}
         </>
       );
@@ -1130,12 +1213,13 @@ export function ActionForm({
       return <>{header}</>;
 
     case "B8_BILLED": {
-      const margA = actionFor("marg_bill")!;
+      // Not listed once the Marg bill is on file: only the dispatch is left.
+      const margA = actionFor("marg_bill");
       const dispatchA = actionFor("dispatch_to_buyer")!;
       return (
         <>
           {header}
-          {margA.enabled ? (
+          {margA && (margA.enabled ? (
             <>
               <label className="text-xs text-zinc-600">
                 Marg bill number
@@ -1151,7 +1235,7 @@ export function ActionForm({
             </>
           ) : (
             <DisabledAction spec={margA} />
-          )}
+          ))}
           <div className="mt-1 border-t border-zinc-200 pt-2">
             {dispatchA.enabled ? (
               <DispatchForm draft={draft} setDraft={setDraft} onUpload={onUpload} onPush={(p) => onPush("dispatch_to_buyer", p)} depotLabel="Self delivery" />
@@ -1253,12 +1337,14 @@ function OrderOnCallBlock({
   const boxes = draft.callBoxes as number | undefined;
   const payMode = (draft.callPayMode as string) ?? "PAY_FIRST";
   const left = trade.listingAutoBoxesLeft ?? undefined;
+  const short = houseShortReason(trade.houseBoxesLeft, boxes);
   return (
     <div className="mt-1 flex flex-col gap-2 rounded border border-emerald-200 bg-emerald-50 p-2">
       <p className="text-xs font-medium text-emerald-800">Order on call — auto-confirm covers up to {left ?? "—"} boxes</p>
       <label className="text-xs text-zinc-600">
         Boxes
-        <QuantityStepper value={boxes} onChange={(v) => setDraft({ callBoxes: v })} max={left} />
+        {/* A house listing is not capped here, so the refusal below can say why. */}
+        <QuantityStepper value={boxes} onChange={(v) => setDraft({ callBoxes: v })} max={trade.houseBoxesLeft != null ? undefined : left} />
       </label>
       <label className="text-xs text-zinc-600">
         Pay
@@ -1274,6 +1360,7 @@ function OrderOnCallBlock({
       >
         Order on call — buyer said yes now
       </button>
+      {short && <p className="text-xs text-red-600">{short}</p>}
     </div>
   );
 }

@@ -16,7 +16,8 @@ export async function apiFetch(url: string, init: RequestInit = {}): Promise<Res
       headers.set("Idempotency-Key", randomId());
     }
   }
-  if (init.body && !headers.has("Content-Type")) {
+  // A file upload (FormData) must keep the browser's own multipart header and boundary.
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 

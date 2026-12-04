@@ -50,7 +50,13 @@ Only in the plumbing; nothing a user sees.
 - The reference's `proxy.ts` (middleware) runs in the browser (`proxy.tsx`). The server still checks every request.
 - Next's hidden server-action input is not in the forms; the actions are plain posts to `/api/actions/...`.
 
+## The reference's tests
+
+Two of the reference's tests check only screen code (`tests/unit/actionForm.test.ts`: every funnel popup draws;
+`tests/unit/apiFetch.test.ts`: file uploads keep their own header). They are copied into `src/ref/tests` and run with
+`npm test` (Vitest). All the other reference tests need the database and run in `trifidserverapp`.
+
 ## Checking a change
 
-Before saving a change run `npm run typecheck`, `npm run lint` and `npm run build`, then open the page next to its
+Before saving a change run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`, then open the page next to its
 reference page.
